@@ -1,113 +1,126 @@
 #include "../ktp_middleware/include/ksocket.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
 
 #define MAX_BUFFER 500
 
-void send_smtp_cmd(int fd, char* rip, int rport, const char* cmd) {
-    int sent = -1;
-    while (sent < 0) {
-        sent = k_sendto(fd, rip, rport, (char*)cmd, strlen(cmd) + 1);
-        if (sent < 0) usleep(50000);
+// Sending via smtp
+static int send_smtp_cmd(int fd, char* rip, int rport, const char* cmd) 
+{
+    while (1) 
+    {
+        int sent = k_sendto(fd, rip, rport, (char*)cmd, (int)strlen(cmd) + 1);
+        if (sent >= 0) return sent;
+        if (errno != ENOSPACE) 
+        {
+            perror("k_sendto failed");
+            return -1;
+        }
+        usleep(50000);
     }
 }
 
-int recv_smtp_resp(int fd, char* rip, int rport, char* resp_buf) {
-    int received = -1;
-    while (received < 0) {
-        received = k_recvfrom(fd, resp_buf, MAX_BUFFER, rip, rport);
-        if (received < 0) usleep(50000);
+// Receive SMTP response
+static int recv_smtp_resp(int fd, char* rip, int rport, char* resp_buf) 
+{
+    while (1) 
+    {
+        int received = k_recvfrom(fd, resp_buf, MAX_BUFFER, rip, rport);
+        if (received >= 0) return received;
+        if (errno != ENOMESSAGE) 
+        {
+            perror("k_recvfrom failed");
+            return -1;
+        }
+        usleep(50000);
     }
-    return received;
 }
 
-int expect_code(int fd, char* rip, int rport, const char* code) {
+// Check if code received is correct
+static int expect_code(int fd, char* rip, int rport, const char* code) 
+{
     char resp[MAX_BUFFER];
-    recv_smtp_resp(fd, rip, rport, resp);
+    if (recv_smtp_resp(fd, rip, rport, resp) < 0) return 0;
     printf("S: %s\n", resp);
     return strncmp(resp, code, 3) == 0;
 }
 
-void make_and_send_mail(int fd, char* rip, int rport) {
+// Make and send mail
+static int make_and_send_mail(int fd, char* rip, int rport) 
+{
     char sender[100], recipient[100], subject[100], body_line[MAX_BUFFER];
     printf("--- Compose Mail ---\n");
     printf("From: ");
-    scanf("%99s", sender);
+    if (scanf("%99s", sender) != 1) return 0;
     printf("To: ");
-    scanf("%99s", recipient);
-    getchar(); // flush newline
+    if (scanf("%99s", recipient) != 1) return 0;
+    getchar();
     printf("Subject: ");
-    fgets(subject, sizeof(subject), stdin);
+    if (!fgets(subject, sizeof(subject), stdin)) return 0;
     subject[strcspn(subject, "\n")] = 0;
 
-    // SMTP Flow
     char cmd[MAX_BUFFER];
-    
-    // MAIL FROM
     snprintf(cmd, sizeof(cmd), "MAIL FROM:<%s>", sender);
     printf("C: %s\n", cmd);
-    send_smtp_cmd(fd, rip, rport, cmd);
-    if (!expect_code(fd, rip, rport, "250")) return;
+    if (send_smtp_cmd(fd, rip, rport, cmd) < 0 || !expect_code(fd, rip, rport, "250")) return 0;
 
-    // RCPT TO
     snprintf(cmd, sizeof(cmd), "RCPT TO:<%s>", recipient);
     printf("C: %s\n", cmd);
-    send_smtp_cmd(fd, rip, rport, cmd);
-    if (!expect_code(fd, rip, rport, "250")) return;
+    if (send_smtp_cmd(fd, rip, rport, cmd) < 0 || !expect_code(fd, rip, rport, "250")) return 0;
 
-    // DATA
     printf("C: DATA\n");
-    send_smtp_cmd(fd, rip, rport, "DATA");
-    if (!expect_code(fd, rip, rport, "354")) return;
+    if (send_smtp_cmd(fd, rip, rport, "DATA") < 0 || !expect_code(fd, rip, rport, "354")) return 0;
 
-    // Send headers
     snprintf(cmd, sizeof(cmd), "Subject: %s\nFrom: %s\nTo: %s\n", subject, sender, recipient);
-    send_smtp_cmd(fd, rip, rport, cmd);
+    if (send_smtp_cmd(fd, rip, rport, cmd) < 0) return 0;
 
     printf("Enter body (end with a single '.' on a new line):\n");
-    while (1) {
-        fgets(body_line, sizeof(body_line), stdin);
-        if (strcmp(body_line, ".\n") == 0) {
-            send_smtp_cmd(fd, rip, rport, ".");
+    while (fgets(body_line, sizeof(body_line), stdin)) 
+    {
+        if (strcmp(body_line, ".\n") == 0 || strcmp(body_line, ".") == 0) 
+        {
+            if (send_smtp_cmd(fd, rip, rport, ".") < 0) return 0;
             break;
         }
-        send_smtp_cmd(fd, rip, rport, body_line);
+        if (send_smtp_cmd(fd, rip, rport, body_line) < 0) return 0;
     }
-    
-    expect_code(fd, rip, rport, "250");
+
+    if (!expect_code(fd, rip, rport, "250")) return 0;
     printf("Mail sent successfully!\n");
+    return 1;
 }
 
-void read_mail(int fd, char* rip, int rport) {
+// Read mail
+static int read_mail(int fd, char* rip, int rport) 
+{
     char user[100];
     printf("Enter your username to retrieve mail: ");
-    scanf("%99s", user);
+    if (scanf("%99s", user) != 1) return 0;
+
     char cmd[MAX_BUFFER];
     snprintf(cmd, sizeof(cmd), "RETR %s", user);
     printf("C: %s\n", cmd);
-    send_smtp_cmd(fd, rip, rport, cmd);
-    
-    char resp[MAX_BUFFER];
-    recv_smtp_resp(fd, rip, rport, resp);
-    printf("S: %s\n", resp);
-    if (strncmp(resp, "250", 3) != 0) {
-        return;
-    }
+    if (send_smtp_cmd(fd, rip, rport, cmd) < 0) return 0;
 
-    // Read lines until "."
+    char resp[MAX_BUFFER];
+    if (recv_smtp_resp(fd, rip, rport, resp) < 0) return 0;
+    printf("S: %s\n", resp);
+    if (strncmp(resp, "250", 3) != 0) return 0;
+
     printf("\n--- Inbox for %s ---\n", user);
-    while (1) {
-        recv_smtp_resp(fd, rip, rport, resp);
+    while (1) 
+    {
+        if (recv_smtp_resp(fd, rip, rport, resp) < 0) return 0;
         if (strcmp(resp, ".") == 0) break;
         printf("%s", resp);
+        if (resp[strlen(resp) - 1] != '\n') printf("\n");
     }
     printf("--- End of Mail ---\n");
+    return 1;
 }
 
-int main(int argc, char* argv[]) {
-    if (argc != 5) {
+int main(int argc, char* argv[]) 
+{
+    if (argc != 5) 
+    {
         printf("Usage: %s <local_ip> <local_port> <server_ip> <server_port>\n", argv[0]);
         return 1;
     }
@@ -118,45 +131,63 @@ int main(int argc, char* argv[]) {
     int server_port = atoi(argv[4]);
 
     int ktp_fd = k_socket(AF_INET, SOCK_KTP, 0);
-    if (k_bind(ktp_fd, server_ip, server_port, local_ip, local_port) < 0) {
+    if (ktp_fd < 0) 
+    {
+        perror("k_socket failed");
+        return 1;
+    }
+    if (k_bind(ktp_fd, server_ip, server_port, local_ip, local_port) < 0) 
+    {
         perror("Bind failed");
+        k_close(ktp_fd);
         return 1;
     }
 
     printf("Connecting to SMTP server at %s:%d...\n", server_ip, server_port);
-    
-    // SMTP Handshake
     printf("C: HELO ktp_client\n");
-    send_smtp_cmd(ktp_fd, server_ip, server_port, "HELO ktp_client");
-    if (!expect_code(ktp_fd, server_ip, server_port, "250")) {
+    if (send_smtp_cmd(ktp_fd, server_ip, server_port, "HELO ktp_client") < 0 || !expect_code(ktp_fd, server_ip, server_port, "250")) 
+    {
         printf("Failed to handshake. Exiting.\n");
         k_close(ktp_fd);
         return 1;
     }
 
-    while (1) {
+    while (1) 
+    {
         printf("\nSMTP Client Interface\n");
         printf("1. Make/Send Mail\n");
         printf("2. Read Mail\n");
         printf("3. Quit\n");
         printf("Choose an option: ");
+        fflush(stdout);
         int choice;
         if (scanf("%d", &choice) != 1) break;
 
-        if (choice == 1) {
+        if (choice == 1) 
+        {
             make_and_send_mail(ktp_fd, server_ip, server_port);
-        } else if (choice == 2) {
+        } 
+        else if (choice == 2) 
+        {
             read_mail(ktp_fd, server_ip, server_port);
-        } else if (choice == 3) {
+        } 
+        else if (choice == 3) 
+        {
             printf("C: QUIT\n");
             send_smtp_cmd(ktp_fd, server_ip, server_port, "QUIT");
             expect_code(ktp_fd, server_ip, server_port, "221");
             break;
-        } else {
+        } 
+        else 
+        {
             printf("Invalid choice.\n");
         }
     }
 
-    k_close(ktp_fd);
+    if (k_close(ktp_fd) < 0) 
+    {
+        perror("k_close failed");
+        return 1;
+    }
     return 0;
 }

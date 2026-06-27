@@ -1,107 +1,126 @@
 # KTP Protocol Stack
 
-This repository implements the **KGP Transport Protocol (KTP)**, a reliable, in-order transport layer built on top of UDP, and features several application-layer protocols (FTP and SMTP) utilizing this middleware.
+This repository implements a userspace **KTP transport middleware** over UDP, plus small FTP and SMTP applications that use the KTP socket API.
 
-## Directory Structure
+## Layout
 
-```
+```text
 ktp-protocol-stack/
-├── ktp_middleware/      # The core Reliable UDP middleware
-│   ├── include/         # Header definitions (ksocket.h)
-│   ├── lib/             # KTP library wrapper mapping shared memory calls
-│   ├── src/             # Background daemon process (initksocket)
-│   ├── test/            # Simple test programs indicating packet transmissions
-│   └── Makefile         # Builds the middleware library and test binaries
-├── ktp_ftp/             # Application-layer File Transfer Protocol
-│   ├── ftp_sender.c     # Sends designated files over KTP
-│   ├── ftp_receiver.c   # Pulls and rebuilds identical binaries
-│   └── Makefile         # Builds FTP overlay binaries
-└── ktp_smtp/            # Application-layer SMTP Client/Server Overlay
-    ├── smtp_client.c    # Interactive interface to compose and read server-mails
-    ├── smtp_server.c    # Server responding via SMTP RFC commands resolving mailboxes
-    └── Makefile         # Builds SMTP overlay binaries
+├── Makefile                 # top-level build/test wrapper
+├── ktp_middleware/          # KTP daemon, socket API, and sender/receiver tests
+├── ktp_ftp/                 # binary file transfer over KTP
+├── ktp_smtp/                # simple SMTP-like client/server over KTP
+└── tests/                   # smoke-test script
 ```
 
-## Features
+## Build
 
-### 1. KTP Middleware
-Built strictly in C running in userspace as a dynamic shared-memory library:
-- **TCP Tahoe/Reno Congestion Control**: Implements Slow Start (`ssthresh`), Congestion Avoidance (`cwnd`), and Fast Retransmittals/Recovery driven by Triplicate Duplicate ACKs.
-- **Selective ACKs (SACKs)**: Replaces cumulative acknowledgements natively with robust bitwise masking ensuring optimal retries.
-- **Garbage Collection**: Contains a persistent background thread constantly scanning socket bounds safely recycling process spaces.
-- **Byte-Packed Routing**: Utilizes specific compiled structural mappings avoiding archaic, CPU-heavy ASCII-encoding schemes.
-
-### 2. KTP FTP (File Transfer Protocol)
-- Reliable binary sending algorithms chunking sequences utilizing overlay-specified offsets.
-- Transparent end-of-file marking logic that safely writes payloads back to disk sequentially.
-
-### 3. KTP SMTP (Simple Mail Transfer Protocol)
-- Full Finite State Machine (FSM) implementation honoring sequence-specific procedures like `HELO`, `MAIL FROM:`, `RCPT TO:`, `DATA`, and `QUIT`.
-- Multiplexed Inbox Reading: Features custom POP3 elements directly bound (`RETR`), querying targeted inboxes predictably without complex multi-server dependencies overhead.
-
-## Building the Project
-
-Ensure you have a C compiler (`gcc`) and `make` installed.
-
-1. **Build the Middleware:**
-   ```bash
-   cd ktp_middleware
-   make all
-   ```
-   *This compiles `libktp.a` inside `ktp_middleware/lib/` and the executable `initksocket` under `ktp_middleware/bin/`.*
-
-2. **Build the Applications:**
-   ```bash
-   cd ../ktp_ftp
-   make all
-
-   cd ../ktp_smtp
-   make all
-   ```
-
-## Running the Components
-
-> **Note:** The `initksocket` daemon process MUST be running before testing any of the libraries as it coordinates the UDP transmission and shared IPC blocks.
-
-1. **Start the Middleware Daemon**:
-   ```bash
-   cd ktp_middleware
-   ./bin/initksocket
-   ```
-   Leave this terminal running.
-
-### Testing FTP
-Open two additional terminal windows:
-* **Receiver**:
-  ```bash
-  cd ktp_ftp
-  ./ftp_receiver <local_recv_ip> <local_recv_port> <expected_sender_ip> <expected_sender_port> output_file.bin
-  ```
-
-* **Sender**:
-  ```bash
-  cd ktp_ftp
-  ./ftp_sender <local_send_ip> <local_send_port> <recv_ip> <recv_port> local_target_file.png
-  ```
-
-### Testing SMTP
-Open two additional terminal windows:
-* **Server**:
-  ```bash
-  cd ktp_smtp
-  ./smtp_server <local_server_ip> <local_server_port> <bind_client_ip> <bind_client_port>
-  ```
-
-* **Client**:
-  ```bash
-  cd ktp_smtp
-  ./smtp_client <local_client_ip> <local_client_port> <running_server_ip> <running_server_port>
-  ```
-  Follow the on-screen CLI menus to compose emails!
-
-## Cleanup
-You can automatically clean the directories by running:
 ```bash
 make clean
+make all
 ```
-inside each respective sub-directory.
+
+This builds:
+
+- `ktp_middleware/bin/initksocket`
+- `ktp_middleware/bin/test_sender`
+- `ktp_middleware/bin/test_receiver`
+- `ktp_ftp/ftp_sender`
+- `ktp_ftp/ftp_receiver`
+- `ktp_smtp/smtp_client`
+- `ktp_smtp/smtp_server`
+
+## Running the middleware tests
+
+Start the daemon first:
+
+```bash
+cd ktp_middleware
+./bin/initksocket
+```
+
+Then, in another terminal:
+
+```bash
+cd ktp_middleware
+./bin/test_receiver 127.0.0.1 5002 127.0.0.1 5001
+```
+
+Then, in a third terminal:
+
+```bash
+cd ktp_middleware
+./bin/test_sender 127.0.0.1 5001 127.0.0.1 5002 50
+```
+
+The sender queues 50 messages and an EOF marker. `k_close()` now drains queued/unacknowledged data before closing, so the receiver should get all 50 ordered messages plus EOF.
+
+## FTP example
+
+```bash
+# terminal 1
+cd ktp_middleware
+./bin/initksocket
+
+# terminal 2
+cd ktp_ftp
+./ftp_receiver 127.0.0.1 6002 127.0.0.1 6001 output.bin
+
+# terminal 3
+cd ktp_ftp
+./ftp_sender 127.0.0.1 6001 127.0.0.1 6002 input.bin
+```
+
+Use `cmp input.bin output.bin` to verify the binary transfer.
+
+## SMTP example
+
+```bash
+# terminal 1
+cd ktp_middleware
+./bin/initksocket
+
+# terminal 2
+cd ktp_smtp
+./smtp_server 127.0.0.1 7002 127.0.0.1 7001
+
+# terminal 3
+cd ktp_smtp
+./smtp_client 127.0.0.1 7001 127.0.0.1 7002
+```
+
+## Smoke tests
+
+```bash
+make test
+```
+
+By default the smoke test uses no artificial loss so it completes deterministically. To exercise retransmission under simulated loss:
+
+```bash
+KTP_SMOKE_LOSS_PROB=0.02 make test
+```
+
+The daemon also accepts these environment variables:
+
+```bash
+KTP_LOSS_PROB=0.02 ./ktp_middleware/bin/initksocket
+KTP_RANDOM_SEED=123 KTP_LOSS_PROB=0.02 ./ktp_middleware/bin/initksocket
+```
+
+## Reliability fixes in this version
+
+- Client programs now fail clearly if `initksocket` is not running instead of creating stale IPC objects and hanging silently.
+- `k_close()` drains pending `S_TO_SEND` and `S_UNACKED` data before asking the daemon to destroy the socket.
+- The daemon keeps receiver sockets alive briefly during close to tolerate final ACK loss.
+- Send sequence numbers are assigned when data is queued, avoiding buffer-wrap ambiguity around the 32-slot send buffer.
+- Sender-only sockets no longer spam periodic ACK-only packets that can starve data packets on localhost UDP queues.
+- ACK handling records peer cumulative ACKs, SACK masks, advertised receive windows, duplicate ACKs, and fast retransmit state.
+- The sender respects the advertised receive window for new data and uses a persist probe for zero-window recovery.
+- Packet headers are converted with `htonl`/`ntohl`/`htons`/`ntohs`.
+- The daemon validates the source IP/port before accepting incoming UDP packets for a KTP socket.
+- FTP and SMTP apps now check and report KTP errors more consistently.
+
+## Known limits
+
+This is still a teaching/prototype stack, not a production transport. EOF is still represented as an application-level `"#"` marker in the examples, not a separate FIN packet. The smoke tests and manual tests cover normal operation and simulated loss, but they are not a formal proof that every crash, process kill, or extreme-loss case is impossible.

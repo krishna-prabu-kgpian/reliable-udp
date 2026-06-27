@@ -1,32 +1,15 @@
-# ktp_smtp/Makefile
-
-CC = gcc
-CFLAGS = -Wall -O2 -I../ktp_middleware/include
-LDFLAGS = -L../ktp_middleware/lib -lktp -pthread -lm
+.PHONY: all clean
 
 all: smtp_client smtp_server
 
-smtp_client: smtp_client.c
-	$(CC) $(CFLAGS) $< $(LDFLAGS) -o $@
+smtp_client: smtp_client.c ../ktp_middleware/lib/libktp.a
+	gcc -std=c11 -Wall -Wextra -O2 -D_DEFAULT_SOURCE -I../ktp_middleware/include smtp_client.c -L../ktp_middleware/lib -lktp -pthread -lm -o smtp_client
 
-smtp_server: smtp_server.c
-	$(CC) $(CFLAGS) $< $(LDFLAGS) -o $@
+smtp_server: smtp_server.c ../ktp_middleware/lib/libktp.a
+	gcc -std=c11 -Wall -Wextra -O2 -D_DEFAULT_SOURCE -I../ktp_middleware/include smtp_server.c -L../ktp_middleware/lib -lktp -pthread -lm -o smtp_server
 
-clean:
-	rm -f smtp_client smtp_server
-# ktp_smtp/Makefile
-
-CC = gcc
-CFLAGS = -Wall -O2 -I../ktp_middleware/include
-LDFLAGS = -L../ktp_middleware/lib -lktp -pthread -lm
-
-all: smtp_client smtp_server
-
-smtp_client: smtp_client.c
-	$(CC) $(CFLAGS) $< $(LDFLAGS) -o $@
-
-smtp_server: smtp_server.c
-	$(CC) $(CFLAGS) $< $(LDFLAGS) -o $@
+../ktp_middleware/lib/libktp.a:
+	make -C ../ktp_middleware lib/libktp.a
 
 clean:
-	rm -f smtp_client smtp_server
+	rm -f smtp_client smtp_server mailbox_*.txt
