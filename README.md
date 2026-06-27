@@ -123,4 +123,4 @@ KTP_RANDOM_SEED=123 KTP_LOSS_PROB=0.02 ./ktp_middleware/bin/initksocket
 
 ## Known limits
 
-This is still a teaching/prototype stack, not a production transport. EOF is still represented as an application-level `"#"` marker in the examples, not a separate FIN packet. The smoke tests and manual tests cover normal operation and simulated loss, but they are not a formal proof that every crash, process kill, or extreme-loss case is impossible.
+This is still a prototype stack, not a production transport. EOF is still represented as an application-level `"#"` marker in the examples, not a separate FIN packet. The smoke tests and manual tests cover normal operation and simulated loss, but they are not a formal proof that every crash, process kill, or extreme-loss case is impossible.
